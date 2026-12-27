@@ -201,6 +201,13 @@ extension RimeEngine {
           let getAPI = module.pointee.get_api,
           let custom = getAPI() else { return }
     let sink = UnsafeMutableRawPointer(custom).assumingMemoryBound(to: RimeLogSinkApi.self)
+    #if os(iOS)
+    // An empty log_dir redirects INFO (including keystrokes) to stderr during
+    // setup. Keep diagnostics in the in-memory sink without copying them there.
+    if sink.pointee.data_size >= RimeAPI.dataSize(of: RimeLogSinkApi.self) {
+      _ = sink.pointee.set_stderr_threshold?(.silent)
+    }
+    #endif
     guard sink.pointee.data_size >= 0, let addSink = sink.pointee.add_sink else { return }
     let context = Unmanaged.passUnretained(logs).toOpaque()
     guard addSink(context, rimeLogSinkTrampoline) else { return }

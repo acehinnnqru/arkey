@@ -77,6 +77,15 @@ final class RimeAppModelTests: XCTestCase {
     XCTAssertFalse(model.engine.isSessionOpen)
     XCTAssertNil(RimeLeaseStore(workspace: model.workspace).liveHolder())
     XCTAssertThrowsError(try model.engine.openSession()) { XCTAssertTrue($0 is CancellationError) }
+
+    // glog keeps a write lock on each file even after the session closes.
+    // Ignore older builds' files and logs from other processes sharing the group.
+    let files = try FileManager.default.contentsOfDirectory(atPath: model.workspace.log.path)
+    let suffix = ".\(ProcessInfo.processInfo.processIdentifier).log"
+    let nativeLogs = files.filter { $0.contains(".log.") && $0.hasSuffix(suffix) }
+    XCTAssertTrue(nativeLogs.isEmpty, "Native logs can retain locks during suspension: \(nativeLogs)")
+    XCTAssertTrue(files.contains("probe.jsonl"))
+
     await model.resumeDictionaryAccess()
     try model.engine.openSession()
     model.engine.closeSession()
@@ -161,6 +170,7 @@ final class RimeAppModelTests: XCTestCase {
 
     await model.deploy(profileID: profile.id)
 
+    XCTAssertFalse(model.engine.logBuffer.snapshot().isEmpty, "Deployment diagnostics should remain in memory")
     let message = try XCTUnwrap(model.deployMessage, "the deploy said nothing")
     XCTAssertTrue(message.hasPrefix("部署完成"), "the deploy said: " + message)
     guard case .applied = model.settingsFooter else {
