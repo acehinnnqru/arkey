@@ -16,7 +16,13 @@ private final class KeyboardTestDocument: NSObject, UITextDocumentProxy {
   var documentInputMode: UITextInputMode? { nil }
   var keyboardAppearance: UIKeyboardAppearance = .default
 
-  func insertText(_ text: String) { field.insertText(text) }
+  var preservesDraftOnInsert = false
+
+  func insertText(_ text: String) {
+    // Some hosts finalize the marked range before inserting at the caret.
+    if preservesDraftOnInsert { field.unmarkText() }
+    field.insertText(text)
+  }
   func deleteBackward() { field.deleteBackward() }
   func setMarkedText(_ markedText: String, selectedRange: NSRange) {
     field.setMarkedText(markedText, selectedRange: selectedRange)
@@ -512,8 +518,12 @@ final class KeyboardTypingTests: XCTestCase {
   /// showing no candidate at all.
   func testTappingACandidateTakesIt() throws {
     try deployBundledProfile()
-    let controller = booted()
+    let document = KeyboardTestDocument()
+    document.preservesDraftOnInsert = true
+    document.insertText("前文")
+    let controller = booted(documentProxy: document)
     try type(["n", "i", "h", "a", "o"], in: controller)
+    XCTAssertTrue(document.hasMarkedText)
     let bar = try bar(controller)
 
     let cell = try XCTUnwrap(descendants(UIButton.self, in: bar).first {
@@ -521,6 +531,8 @@ final class KeyboardTypingTests: XCTestCase {
     }, "no visible cell for 你好")
     cell.sendActions(for: .touchUpInside)
 
+    XCTAssertEqual(document.text, "前文你好")
+    XCTAssertFalse(document.hasMarkedText)
     let after = visibleTitles(in: bar)
     XCTAssertFalse(after.contains { $0.contains("你好") },
                    "the candidate is still on the bar after being taken: " + after.joined(separator: " | "))

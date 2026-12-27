@@ -317,15 +317,16 @@ final class KeyboardControllerTests: XCTestCase {
     }
   }
 
-  /// The engine behind the extension boots, and the bar says so. The failure this catches is the one a user
-  /// sees: a sentence where the keyboard should be.
+  /// A fresh keyboard opens a usable session and explains the fallback to bundled data.
   func testTheKeyboardBoots() throws {
     let controller = booted()
+    let setup = try KeyboardEngine.setup.get()
+    XCTAssertTrue(setup.engine.isSessionOpen)
+    let recovery = try XCTUnwrap(RimeProfileRecovery.of(setup.resolved))
+    XCTAssertEqual(recovery.action, .chooseProfile)
     let shown = texts(in: try bar(controller))
-    let status = shown.first { $0.hasPrefix("Arkey") }
-    XCTAssertNotNil(status, "the bar never reported a boot: " + shown.joined(separator: " | "))
-    XCTAssertTrue(status?.hasPrefix("Arkey 就绪") == true,
-                  "the keyboard did not boot: " + (status ?? "nothing"))
+    XCTAssertTrue(shown.contains { $0.contains(recovery.message) },
+                  "Missing profile guidance: " + shown.joined(separator: " | "))
   }
 
   /// The keys exist and are placed, from the engine's own layout. The geometry tests build a grid themselves;
@@ -347,15 +348,15 @@ final class KeyboardControllerTests: XCTestCase {
   func testATapReachesTheEngineBeforeAnythingIsDeployed() throws {
     let controller = booted()
     let bar = try bar(controller)
-    XCTAssertTrue(texts(in: bar).contains { $0.hasPrefix("Arkey 就绪") },
-                  "the keyboard did not boot, so the tap proves nothing")
+    let engine = try KeyboardEngine.setup.get().engine
+    XCTAssertTrue(engine.isSessionOpen)
     let before = texts(in: bar)
 
     let n = try XCTUnwrap(try keys(controller).first { $0.key == .character("n") }, "no n key")
     n.sendActions(for: .primaryActionTriggered)
 
-    // The bar stopped showing the boot line, which is what it does when a key produces a page — even an
-    // empty one. Nothing crashed, and the grid is still there to type the next key.
+    XCTAssertEqual(try engine.rawInput(), "n")
+    // The first key replaces the startup message and leaves the grid ready for another tap.
     let after = texts(in: bar)
     XCTAssertNotEqual(after, before, "the tap never reached the bar")
     XCTAssertFalse(try keys(controller).isEmpty, "the keyboard disappeared after one key")
