@@ -621,13 +621,8 @@ final class KeyboardViewController: UIInputViewController {
     } else {
       pendingInput.append(key)
     }
-    let text = pendingInputText
-    textDocumentProxy.setMarkedText(text, selectedRange: NSRange(location: (text as NSString).length, length: 0))
-    markedText = text.isEmpty ? nil : text
-    if text.isEmpty {
-      textDocumentProxy.unmarkText()
-      pendingInputDocument = nil
-    }
+    updateMarkedText(pendingInputText)
+    if pendingInput.isEmpty { pendingInputDocument = nil }
     showPendingInput()
   }
 
@@ -709,32 +704,29 @@ final class KeyboardViewController: UIInputViewController {
     }
   }
 
+  private func updateMarkedText(_ text: String) {
+    guard text != (markedText ?? "") else { return }
+    textDocumentProxy.setMarkedText(text, selectedRange: NSRange(location: text.utf16.count, length: 0))
+    if text.isEmpty { textDocumentProxy.unmarkText() }
+    markedText = text.isEmpty ? nil : text
+  }
+
+  private func commitText(_ text: String) {
+    guard markedText != nil else {
+      textDocumentProxy.insertText(text)
+      return
+    }
+    // Some hosts append insertText after the draft. Replace the marked range
+    // explicitly, then finalize it before starting any remaining composition.
+    updateMarkedText(text)
+    textDocumentProxy.unmarkText()
+    markedText = nil
+  }
+
   /// Pushes one engine result into the text field and the candidate bar.
   private func apply(_ output: RimeOutput) {
-    if let commit = output.commit, !commit.isEmpty {
-      textDocumentProxy.insertText(commit)
-    }
-
-    let preedit = preferences.markedText(for: output) ?? ""
-    if preedit != (markedText ?? "") {
-      if preedit.isEmpty {
-        if markedText != nil {
-          // Unmarking preserves the text. When composition is deleted/cancelled,
-          // replace the old marked range before releasing it. A commit above
-          // already replaced that range and must be left intact.
-          if output.commit?.isEmpty != false {
-            textDocumentProxy.setMarkedText("", selectedRange: NSRange(location: 0, length: 0))
-          }
-          textDocumentProxy.unmarkText()
-        }
-        markedText = nil
-      } else {
-        textDocumentProxy.setMarkedText(preedit,
-                                        selectedRange: NSRange(location: (preedit as NSString).length,
-                                                               length: 0))
-        markedText = preedit
-      }
-    }
+    if let commit = output.commit, !commit.isEmpty { commitText(commit) }
+    updateMarkedText(preferences.markedText(for: output) ?? "")
 
     let previousAsciiMode = asciiMode
     let previousLanguageKey = languageKey
@@ -955,10 +947,7 @@ final class KeyboardViewController: UIInputViewController {
     let start = DispatchTime.now().uptimeNanoseconds
     do {
       let output = try engine.processKey(keysym, chineseInputOnly: preferences.chineseInputOnly)
-      if output.needsLiteralFallback {
-        textDocumentProxy.insertText(value)
-        markedText = nil
-      }
+      if output.needsLiteralFallback { commitText(value) }
       apply(output)
       recordKeyLatency(since: start)
     } catch {
@@ -978,7 +967,7 @@ final class KeyboardViewController: UIInputViewController {
     let start = DispatchTime.now().uptimeNanoseconds
     do {
       let output = try engine.processKey(keysym, chineseInputOnly: preferences.chineseInputOnly)
-      if output.needsLiteralFallback { textDocumentProxy.insertText(value) }
+      if output.needsLiteralFallback { commitText(value) }
       apply(output)
       recordKeyLatency(since: start)
     } catch {
@@ -995,7 +984,7 @@ final class KeyboardViewController: UIInputViewController {
     do {
       let output = try engine.processKey(keysym, chineseInputOnly: preferences.chineseInputOnly)
       if output.needsLiteralFallback, let fallback {
-        textDocumentProxy.insertText(fallback)
+        commitText(fallback)
       }
       apply(output)
       recordKeyLatency(since: start)
